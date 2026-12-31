@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"mime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -415,9 +416,50 @@ func (s *Server) DefaultHandler(w http.ResponseWriter, r *http.Request) *appErro
 	return nil
 }
 
+func acceptsMediaType(r *http.Request, target string) bool {
+	var targetQ, htmlQ float64
+	for _, header := range r.Header.Values("Accept") {
+		for _, part := range strings.Split(header, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			mediaType, params, err := mime.ParseMediaType(part)
+			if err != nil {
+				continue
+			}
+			q := 1.0
+			if rawQ, ok := params["q"]; ok {
+				parsedQ, err := strconv.ParseFloat(rawQ, 64)
+				if err != nil || parsedQ < 0 || parsedQ > 1 {
+					continue
+				}
+				q = parsedQ
+			}
+			switch mediaType {
+			case target:
+				if q > targetQ {
+					targetQ = q
+				}
+			case "text/html":
+				if q > htmlQ {
+					htmlQ = q
+				}
+			}
+		}
+	}
+	return targetQ > 0 && targetQ >= htmlQ
+}
+
+func acceptMediaTypeMatcher(target string) func(*http.Request) bool {
+	return func(r *http.Request) bool {
+		return acceptsMediaType(r, target)
+	}
+}
+
 func NotFoundHandler(w http.ResponseWriter, r *http.Request) *appError {
 	err := notFound(nil).WithMessage("404 page not found")
-	if r.Header.Get("accept") == jsonMediaType {
+	if acceptsMediaType(r, jsonMediaType) {
 		err = err.AsJSON()
 	}
 	return err
@@ -477,12 +519,12 @@ func (s *Server) Handler() http.Handler {
 	r.Route("HEAD", "/", s.HeadHandler)
 
 	// JSON
-	r.Route("GET", "/", s.JSONHandler).Header("Accept", jsonMediaType)
+	r.Route("GET", "/", s.JSONHandler).MatcherFunc(acceptMediaTypeMatcher(jsonMediaType))
 	r.Route("GET", "/json", s.JSONHandler)
 
 	// CLI
 	r.Route("GET", "/", s.CLIHandler).MatcherFunc(cliMatcher)
-	r.Route("GET", "/", s.CLIHandler).Header("Accept", textMediaType)
+	r.Route("GET", "/", s.CLIHandler).MatcherFunc(acceptMediaTypeMatcher(textMediaType))
 	r.Route("GET", "/ip", s.CLIHandler)
 	if !s.gr.IsEmpty() {
 		r.Route("GET", "/country", s.CLICountryHandler)
