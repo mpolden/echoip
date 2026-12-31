@@ -186,6 +186,85 @@ func TestJSONHandlers(t *testing.T) {
 	}
 }
 
+func TestAcceptHeaderParsing(t *testing.T) {
+	log.SetOutput(ioutil.Discard)
+	s := httptest.NewServer(testServer().Handler())
+	defer s.Close()
+
+	tests := []struct {
+		name     string
+		path     string
+		accept   string
+		wantJSON bool
+		wantText bool
+		status   int
+	}{
+		{
+			name:     "json with charset and repeated media type",
+			path:     "/",
+			accept:   "application/json;charset=utf-8,application/json",
+			wantJSON: true,
+			status:   200,
+		},
+		{
+			name:     "json with uppercase media type and params",
+			path:     "/",
+			accept:   "APPLICATION/JSON; charset=utf-8",
+			wantJSON: true,
+			status:   200,
+		},
+		{
+			name:     "json on 404 with parameters",
+			path:     "/missing",
+			accept:   "application/json;charset=utf-8,application/json",
+			wantJSON: true,
+			status:   404,
+		},
+		{
+			name:     "text/plain with charset",
+			path:     "/",
+			accept:   "text/plain; charset=utf-8",
+			wantText: true,
+			status:   200,
+		},
+		{
+			name:     "json excluded via q=0 falls back to 404 without template",
+			path:     "/",
+			accept:   "application/json;q=0",
+			wantJSON: false,
+			status:   404,
+		},
+		{
+			name:     "browser preferring html over json does not force json",
+			path:     "/",
+			accept:   "text/html,application/json;q=0.9",
+			wantJSON: false,
+			status:   404,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, status, err := httpGet(s.URL+tt.path, tt.accept, "CustomClient/1.0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status != tt.status {
+				t.Fatalf("status = %d, want %d (body: %q)", status, tt.status, out)
+			}
+			if tt.wantJSON && !strings.HasPrefix(strings.TrimSpace(out), "{") {
+				t.Fatalf("expected JSON body, got %q", out)
+			}
+			if !tt.wantJSON && strings.HasPrefix(strings.TrimSpace(out), "{") {
+				t.Fatalf("expected non-JSON body, got %q", out)
+			}
+			if tt.wantText && out != "127.0.0.1\n" {
+				t.Fatalf("expected plain text IP, got %q", out)
+			}
+		})
+	}
+}
+
 func TestCacheHandler(t *testing.T) {
 	log.SetOutput(ioutil.Discard)
 	srv := testServer()
